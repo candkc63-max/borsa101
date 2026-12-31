@@ -34,7 +34,12 @@ export function HomePage({ onTheme }: { onTheme: () => void }) {
           <EagleHero scroll={scroll} />
         </Suspense>
         <div className="hero-shade" />
-        <div className="hero-copy" style={{ opacity: 1 - scroll * 0.9 }}>
+        <div
+          className="hero-copy"
+          style={{
+            opacity: Math.max(0, 1 - scroll / 0.022),
+          }}
+        >
           <p className="eyebrow">ÜCRETSİZ FİNANSAL ANALİZ PLATFORMU</p>
           <h1>
             <span>Piyasayı</span>
