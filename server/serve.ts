@@ -1,9 +1,11 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { createServer, type ServerResponse } from "node:http";
+import { extname, resolve, sep } from "node:path";
 import { handleApi } from "./api.ts";
 
-const dist = join(process.cwd(), "dist");
+process.env.NODE_ENV = "production";
+
+const dist = resolve(process.cwd(), "dist");
 const port = Number(process.env.PORT ?? 4173);
 
 const TYPES: Record<string, string> = {
@@ -22,32 +24,55 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-function safeFile(urlPath: string) {
-  const decoded = decodeURIComponent(urlPath.split("?")[0] ?? "/");
+function decodePath(urlPath: string): string | null {
+  try {
+    return decodeURIComponent(urlPath.split("?")[0] ?? "/");
+  } catch {
+    return null;
+  }
+}
+
+function safeFile(decoded: string) {
   const relative = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
-  const resolved = normalize(join(dist, relative));
-  if (!resolved.startsWith(dist)) return null;
+  const resolved = resolve(dist, relative);
+  if (resolved !== dist && !resolved.startsWith(dist + sep)) return null;
   return resolved;
+}
+
+function sendText(res: ServerResponse, status: number, body: string) {
+  if (res.headersSent) return;
+  res.statusCode = status;
+  res.setHeader("content-type", "text/plain; charset=utf-8");
+  res.end(body);
 }
 
 createServer((req, res) => {
   void handleApi(req, res, () => {
-    const file = safeFile(req.url ?? "/");
-    const exists = Boolean(file && existsSync(file) && statSync(file).isFile());
-    if (!exists && file && extname(file)) {
-      res.statusCode = 404;
-      res.end("Dosya bulunamadı.");
-      return;
+    try {
+      const decoded = decodePath(req.url ?? "/");
+      if (decoded == null) {
+        sendText(res, 400, "Geçersiz yol.");
+        return;
+      }
+      const file = safeFile(decoded);
+      const exists = Boolean(file && existsSync(file) && statSync(file).isFile());
+      if (!exists && file && extname(file)) {
+        sendText(res, 404, "Dosya bulunamadı.");
+        return;
+      }
+      const candidate = exists && file ? file : resolve(dist, "index.html");
+      if (!existsSync(candidate)) {
+        sendText(res, 404, "Uygulama derlemesi yok. Önce npm run build çalıştırın.");
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader("content-type", TYPES[extname(candidate)] ?? "application/octet-stream");
+      createReadStream(candidate).pipe(res);
+    } catch {
+      sendText(res, 500, "Sunucu hatası.");
     }
-    const candidate = exists && file ? file : join(dist, "index.html");
-    if (!existsSync(candidate)) {
-      res.statusCode = 404;
-      res.end("Uygulama derlemesi yok. Önce npm run build çalıştırın.");
-      return;
-    }
-    res.statusCode = 200;
-    res.setHeader("content-type", TYPES[extname(candidate)] ?? "application/octet-stream");
-    createReadStream(candidate).pipe(res);
+  }).catch(() => {
+    sendText(res, 500, "Sunucu hatası.");
   });
 }).listen(port, () => {
   console.log(`BORSA101 http://127.0.0.1:${port}`);

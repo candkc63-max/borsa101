@@ -116,7 +116,7 @@ function fixtureBars(seedKey: string, days: number, end: Date): Bar[] {
 const FIXTURE_NOTE = "Geliştirme örneği. Bu sayılar piyasa verisi değildir ve üretimde gösterilmez.";
 
 export function fixtureEnabled(): boolean {
-  return process.env.BORSA101_DEV_FIXTURE === "1" && process.env.NODE_ENV !== "production";
+  return process.env.BORSA101_DEV_FIXTURE === "1" && process.env.NODE_ENV === "development";
 }
 
 export function createFixtureMarket(now = new Date()): MarketDataProvider {
