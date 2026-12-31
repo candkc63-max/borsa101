@@ -4,6 +4,8 @@ import { createEagle, type EagleHandle } from "./createEagle";
 export function EagleHero({ scroll }: { scroll: number }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<EagleHandle | null>(null);
+  const pausedRef = useRef(false);
+  const scrollRef = useRef(scroll);
   const [paused, setPaused] = useState(false);
   const [fallback, setFallback] = useState<string | null>(null);
 
@@ -15,19 +17,33 @@ export function EagleHero({ scroll }: { scroll: number }) {
     canvas.setAttribute("aria-hidden", "true");
     host.appendChild(canvas);
     const quality = window.innerWidth < 800 || (navigator.hardwareConcurrency ?? 8) <= 4 ? "low" : "high";
+    let cancelled = false;
     let handle: EagleHandle | null = null;
-    try {
-      handle = createEagle(canvas, quality);
-    } catch {
-      handle = null;
-    }
-    if (!handle) {
-      queueMicrotask(() => setFallback("Bu cihazda WebGL yok. Kartal animasyonu kapalı; tarama araçları çalışmaya devam eder."));
-      canvas.remove();
-      return;
-    }
-    handleRef.current = handle;
+
+    createEagle(canvas, quality)
+      .then((created) => {
+        if (cancelled) {
+          created?.dispose();
+          return;
+        }
+        if (!created) {
+          queueMicrotask(() => setFallback("Bu cihazda WebGL yok. Kartal animasyonu kapalı; tarama araçları çalışmaya devam eder."));
+          canvas.remove();
+          return;
+        }
+        handle = created;
+        handleRef.current = created;
+        created.setPaused(pausedRef.current);
+        created.setScroll(scrollRef.current);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          queueMicrotask(() => setFallback("Kartal modeli yüklenemedi. Tarama araçları çalışmaya devam eder."));
+        }
+      });
+
     return () => {
+      cancelled = true;
       handle?.dispose();
       handleRef.current = null;
       canvas.remove();
@@ -35,10 +51,12 @@ export function EagleHero({ scroll }: { scroll: number }) {
   }, []);
 
   useEffect(() => {
+    scrollRef.current = scroll;
     handleRef.current?.setScroll(scroll);
   }, [scroll]);
 
   useEffect(() => {
+    pausedRef.current = paused;
     handleRef.current?.setPaused(paused);
   }, [paused]);
 

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 export type EagleHandle = {
   setScroll: (value: number) => void;
@@ -8,286 +9,224 @@ export type EagleHandle = {
 
 type Quality = "high" | "low";
 
+type FlapUniforms = {
+  uTime: { value: number };
+  uFlap: { value: number };
+  uScroll: { value: number };
+};
+
 function hash(n: number) {
   const x = Math.sin(n * 127.1) * 43758.5453;
   return x - Math.floor(x);
 }
 
-function addPoint(
-  positions: number[],
-  wings: number[],
-  alongs: number[],
-  seeds: number[],
-  kinds: number[],
-  x: number,
-  y: number,
-  z: number,
-  wing: number,
-  along: number,
-  seed: number,
-  kind: number,
-) {
-  positions.push(x, y, z);
-  wings.push(wing);
-  alongs.push(along);
-  seeds.push(seed);
-  kinds.push(kind);
-}
-
-function qualityFeathers(count: number) {
-  return count > 8000 ? 28 : 16;
-}
-
-function buildCloud(count: number) {
-  const positions: number[] = [];
-  const wings: number[] = [];
-  const alongs: number[] = [];
-  const seeds: number[] = [];
-  const kinds: number[] = [];
-
-  const push = (x: number, y: number, z: number, wing: number, along: number, seed: number, kind: number) => {
-    addPoint(positions, wings, alongs, seeds, kinds, x, y, z, wing, along, seed, kind);
-  };
-
-  const bodyCount = Math.floor(count * 0.08);
-  for (let i = 0; i < bodyCount; i += 1) {
-    const u = hash(i + 1);
-    const v = hash(i + 9);
-    const x = -0.18 + u * 0.72;
-    const taper = 0.16 + Math.sin(u * Math.PI) * 0.1;
-    const y = -0.02 + (v - 0.5) * taper * 2;
-    push(x, y, (hash(i + 17) - 0.5) * 0.16, 0, u, hash(i + 3), 0);
-  }
-
-  const headCount = Math.floor(count * 0.07);
-  for (let i = 0; i < headCount; i += 1) {
-    const a = hash(i + 21) * Math.PI * 2;
-    const r = Math.sqrt(hash(i + 33)) * 0.08;
-    push(-0.38 + Math.cos(a) * r * 1.05, 0.12 + Math.sin(a) * r * 0.9, (hash(i + 41) - 0.5) * 0.08, 0, hash(i), hash(i + 5), 1);
-  }
-
-  const beakCount = Math.max(36, Math.floor(count * 0.015));
-  for (let i = 0; i < beakCount; i += 1) {
-    const t = i / beakCount;
-    const width = (1 - t) * 0.035;
-    push(-0.48 - t * 0.22, 0.1 - t * 0.06 + (hash(i) - 0.5) * width, (hash(i + 4) - 0.5) * width, 0, t, hash(i + 8), 2);
-  }
-
-  for (let i = 0; i < 24; i += 1) {
-    push(-0.4 + (hash(i) - 0.5) * 0.025, 0.15 + (hash(i + 2) - 0.5) * 0.025, 0.06, 0, 0, 0.4, 3);
-  }
-
-  const feathers = qualityFeathers(count);
-  const samples = count > 8000 ? 36 : 22;
-  for (let feather = 0; feather < feathers; feather += 1) {
-    const spread = feather / Math.max(1, feathers - 1);
-    const angle = 0.35 + spread * 1.05;
-    const length = 0.85 + spread * 0.95;
-    for (let sample = 0; sample < samples; sample += 1) {
-      const along = sample / (samples - 1);
-      const bend = Math.sin(along * Math.PI) * 0.08;
-      const x = 0.02 + Math.cos(angle) * length * along;
-      const y = 0.04 + Math.sin(angle) * length * along + bend;
-      const z = 0.05 + along * 0.12;
-      push(x, y, z, 1, along, hash(feather * 9 + sample), 4);
-      if (sample % 2 === 0) {
-        push(x + 0.015, y - 0.02 * along, z + 0.01, 1, along, hash(sample + feather), 4);
-      }
-    }
-  }
-
-  for (let feather = 0; feather < Math.floor(feathers * 0.7); feather += 1) {
-    const spread = feather / Math.max(1, feathers * 0.7 - 1);
-    const angle = -0.15 - spread * 0.7;
-    const length = 0.7 + spread * 0.55;
-    for (let sample = 0; sample < samples; sample += 1) {
-      const along = sample / (samples - 1);
-      const x = 0.08 + Math.cos(angle) * length * along;
-      const y = -0.02 + Math.sin(angle) * length * along;
-      push(x, y, -0.06 - along * 0.08, -1, along, hash(feather + sample + 20), 4);
-    }
-  }
-
-  for (let feather = 0; feather < 7; feather += 1) {
-    const fan = (feather - 3) * 0.07;
-    for (let sample = 0; sample < 16; sample += 1) {
-      const along = sample / 15;
-      push(0.5 + along * 0.55, -0.04 - along * 0.28 + fan * along, fan, 0, along, hash(feather + sample), 5);
-    }
-  }
-
-  const dust = Math.max(80, Math.floor(count * 0.08));
-  for (let i = 0; i < dust; i += 1) {
-    addPoint(
-      positions,
-      wings,
-      alongs,
-      seeds,
-      kinds,
-      (hash(i + 200) - 0.3) * 3.2,
-      (hash(i + 220) - 0.5) * 2.2,
-      (hash(i + 240) - 0.5) * 1.6,
-      0,
-      hash(i + 260),
-      hash(i + 13),
-      6,
-    );
-  }
-
-  return {
-    positions: new Float32Array(positions),
-    wings: new Float32Array(wings),
-    alongs: new Float32Array(alongs),
-    seeds: new Float32Array(seeds),
-    kinds: new Float32Array(kinds),
-    count: positions.length / 3,
-  };
-}
-
-const vertexShader = `
-float hashish(float n) {
-  return fract(sin(n * 91.7) * 43758.5453);
-}
-attribute float aWing;
-attribute float aAlong;
-attribute float aSeed;
-attribute float aKind;
+function applyWingShader(material: THREE.MeshStandardMaterial, uniforms: FlapUniforms) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uFlap = uniforms.uFlap;
+    shader.uniforms.uScroll = uniforms.uScroll;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
 uniform float uTime;
-uniform float uScroll;
-uniform float uBlink;
-uniform vec2 uMouse;
-uniform float uPixel;
-varying float vKind;
-varying float vGlow;
-varying float vAlpha;
-
-void main() {
-  vec3 p = position;
-  float flap = sin(uTime * 0.62) * 0.16;
-  float breath = sin(uTime * 0.9) * 0.015;
-  if (aKind < 5.5) {
-    p.y += breath;
-  }
-  if (aWing != 0.0) {
-    float shoulder = 0.02;
-    float angle = flap * aWing * (0.35 + aAlong);
-    float cy = cos(angle);
-    float sy = sin(angle);
-    float y = p.y - shoulder;
-    p.y = shoulder + y * cy - p.z * sy * 0.35;
-    p.z = p.z * cy + y * sy;
-    p.x += sin(uTime * 0.62 + aAlong * 2.0) * 0.015 * aAlong;
-  }
-  if (aKind > 0.5 && aKind < 1.5) {
-    p.x += sin(uTime * 0.35) * 0.012;
-    p.y += cos(uTime * 0.28) * 0.008;
-  }
-  if (aKind > 2.5 && aKind < 3.5) {
-    p.y *= mix(1.0, 0.15, uBlink);
-  }
-  float energy = 0.5 + 0.5 * sin(uTime * 1.4 + aAlong * 8.0 + aSeed * 6.0);
-  p += normalize(vec3(aSeed - 0.5, hashish(aSeed), aAlong - 0.5)) * energy * 0.004;
-  float dissolve = smoothstep(0.05, 0.85, uScroll);
-  p += vec3(aSeed - 0.2, aAlong, (aSeed - 0.5)) * dissolve * (0.8 + aAlong);
-  p.x += uMouse.x * 0.08;
-  p.y += uMouse.y * 0.05;
-  vKind = aKind;
-  vGlow = energy;
-  vAlpha = (1.0 - dissolve) * (aKind > 5.5 ? 0.28 : 0.62);
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
-  gl_Position = projectionMatrix * mv;
-  float size = aKind > 5.5 ? 1.8 : (aKind > 2.5 && aKind < 3.5 ? 7.0 : 3.1 + aAlong * 1.5);
-  gl_PointSize = size * uPixel * (20.0 / -mv.z);
+uniform float uFlap;
+uniform float uScroll;`,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+float wing = smoothstep(0.28, 0.78, abs(transformed.x));
+float angle = uFlap * wing * sign(transformed.x);
+float cs = cos(angle);
+float sn = sin(angle);
+float px = transformed.x;
+float py = transformed.y - 0.02;
+transformed.x = px * cs - py * sn;
+transformed.y = 0.02 + px * sn + py * cs;
+transformed.y += sin(uTime * 0.9) * 0.012;
+float dissolve = smoothstep(0.08, 0.9, uScroll);
+transformed += normalize(transformed + vec3(0.001)) * dissolve * (0.35 + wing * 0.8);
+transformed.x += dissolve * sign(transformed.x) * 0.25;`,
+      )
+      .replace(
+        "#include <opaque_fragment>",
+        `float rim = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 2.4);
+outgoingLight += vec3(0.42, 0.7, 1.0) * rim * 0.48;
+#include <opaque_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => "eagle-wing-flap-rim";
 }
-`;
 
-const fragmentShader = `
-varying float vKind;
-varying float vGlow;
-varying float vAlpha;
-void main() {
-  vec2 uv = gl_PointCoord - 0.5;
-  float d = length(uv);
-  if (d > 0.5) discard;
-  float core = smoothstep(0.5, 0.0, d);
-  vec3 white = vec3(0.93, 0.97, 1.0);
-  vec3 blue = vec3(0.35, 0.68, 1.0);
-  vec3 gold = vec3(0.95, 0.82, 0.55);
-  vec3 color = mix(white, blue, 0.35 + vGlow * 0.4);
-  if (vKind > 2.5 && vKind < 3.5) color = mix(vec3(0.7, 0.9, 1.0), vec3(1.0), 0.4);
-  if (vKind > 1.5 && vKind < 2.5) color = gold;
-  if (vKind > 5.5) color = mix(blue, white, 0.3);
-  float alpha = core * vAlpha;
-  gl_FragColor = vec4(color, alpha);
+function sampleDust(root: THREE.Object3D, count: number) {
+  const positions: number[] = [];
+  const seeds: number[] = [];
+  root.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+  });
+  let cursor = 0;
+  for (const mesh of meshes) {
+    const attr = mesh.geometry.getAttribute("position");
+    if (!attr) continue;
+    const step = Math.max(1, Math.floor(attr.count / Math.max(1, count)));
+    for (let i = 0; i < attr.count && positions.length / 3 < count; i += step) {
+      const v = new THREE.Vector3().fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld);
+      positions.push(v.x, v.y, v.z);
+      seeds.push(hash(cursor + 1));
+      cursor += 1;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("aSeed", new THREE.Float32BufferAttribute(seeds, 1));
+  return geometry;
 }
-`;
 
-export function createEagle(canvas: HTMLCanvasElement, quality: Quality): EagleHandle | null {
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: quality === "high", powerPreference: "high-performance" });
+export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): Promise<EagleHandle | null> {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: quality === "high",
+    powerPreference: "high-performance",
+  });
   if (!renderer.getContext()) {
     renderer.forceContextLoss();
     renderer.dispose();
     return null;
   }
+
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const yaw = 3.22;
+  const pitch = 0.02;
+  const roll = 0;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 20);
-  camera.position.set(0.15, 0.05, 3.4);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
+  camera.position.set(2.4, 0.28, -1.7);
 
-  const cloud = buildCloud(quality === "high" ? 14000 : 5200);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(cloud.positions, 3));
-  geometry.setAttribute("aWing", new THREE.BufferAttribute(cloud.wings, 1));
-  geometry.setAttribute("aAlong", new THREE.BufferAttribute(cloud.alongs, 1));
-  geometry.setAttribute("aSeed", new THREE.BufferAttribute(cloud.seeds, 1));
-  geometry.setAttribute("aKind", new THREE.BufferAttribute(cloud.kinds, 1));
+  scene.add(new THREE.HemisphereLight(0xc5ddff, 0x0a1018, 0.78));
+  const key = new THREE.DirectionalLight(0xf4f7ff, 1.85);
+  key.position.set(-1.5, 2.5, -1.5);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x6eb0ff, 2.1);
+  rim.position.set(-2.0, 1.3, 1.9);
+  scene.add(rim);
+  const fill = new THREE.DirectionalLight(0xd5e4ff, 1.15);
+  fill.position.set(1.5, 0.35, -1.5);
+  scene.add(fill);
+  const eyeGlow = new THREE.PointLight(0x9fd4ff, 0.55, 1.8);
+  scene.add(eyeGlow);
 
-  const uniforms = {
+  const loader = new GLTFLoader();
+  let gltf;
+  try {
+    gltf = await loader.loadAsync("/eagle.glb");
+  } catch {
+    renderer.forceContextLoss();
+    renderer.dispose();
+    return null;
+  }
+
+  const eagle = gltf.scene;
+  const flap: FlapUniforms = {
     uTime: { value: 0 },
+    uFlap: { value: 0 },
     uScroll: { value: 0 },
-    uBlink: { value: 0 },
-    uMouse: { value: new THREE.Vector2(0, 0) },
-    uPixel: { value: 1 },
   };
-  const material = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader,
-    fragmentShader,
+  const materials: THREE.Material[] = [];
+  eagle.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const source = mesh.material;
+    const list = Array.isArray(source) ? source : [source];
+    const next = list.map((item) => {
+      const material = (item as THREE.MeshStandardMaterial).clone();
+      material.roughness = 0.46;
+      material.metalness = 0.08;
+      material.color = new THREE.Color(0.92, 0.96, 1);
+      material.emissive = new THREE.Color(0x102038);
+      material.emissiveIntensity = 0.08;
+      material.transparent = true;
+      material.side = THREE.DoubleSide;
+      applyWingShader(material, flap);
+      materials.push(material);
+      return material;
+    });
+    mesh.material = Array.isArray(source) ? next : next[0];
+    mesh.castShadow = false;
+  });
+
+  const box = new THREE.Box3().setFromObject(eagle);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  eagle.position.sub(center);
+  const scale = 1.02 / Math.max(size.x, size.y, size.z);
+  const root = new THREE.Group();
+  root.add(eagle);
+  root.scale.setScalar(scale);
+  scene.add(root);
+
+  const dustCount = quality === "high" ? 1400 : 420;
+  const dustGeometry = sampleDust(eagle, dustCount);
+  const dustMaterial = new THREE.PointsMaterial({
+    color: 0xb9dcff,
+    size: quality === "high" ? 0.011 : 0.013,
     transparent: true,
+    opacity: 0.28,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const points = new THREE.Points(geometry, material);
-  points.position.set(0.62, 0.02, 0);
-  points.scale.setScalar(0.95);
-  points.rotation.y = -0.12;
-  scene.add(points);
+  const dust = new THREE.Points(dustGeometry, dustMaterial);
+  root.add(dust);
+
+  const starCount = quality === "high" ? 220 : 80;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i += 1) {
+    starPos[i * 3] = (hash(i + 3) - 0.35) * 6;
+    starPos[i * 3 + 1] = (hash(i + 11) - 0.5) * 3.4;
+    starPos[i * 3 + 2] = (hash(i + 19) - 0.5) * 4;
+  }
+  const starGeometry = new THREE.BufferGeometry();
+  starGeometry.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+  const starMaterial = new THREE.PointsMaterial({
+    color: 0x8eb7ff,
+    size: 0.02,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
+  const stars = new THREE.Points(starGeometry, starMaterial);
+  scene.add(stars);
 
   let paused = false;
   let scroll = 0;
   let frame = 0;
   let raf = 0;
+  let disposed = false;
   const mouse = { x: 0, y: 0 };
   const start = performance.now();
 
-  const resize = () => {
+  const place = () => {
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
-    const pixel = Math.min(window.devicePixelRatio || 1, quality === "high" ? 1.75 : 1.25);
-    renderer.setPixelRatio(pixel);
-    renderer.setSize(width, height, false);
+    if (width < 800) {
+      root.position.set(0.1, 1.42, 0);
+      root.rotation.set(pitch, yaw, roll * 0.4);
+      camera.position.set(-1.05, 1.58, -1.85);
+      camera.lookAt(0.26, 1.36, 0);
+    } else {
+      root.position.set(0.78, 0.12, 0);
+      root.rotation.set(pitch, yaw, roll);
+      camera.position.set(-0.18, 0.26, -1.08);
+      camera.lookAt(1.02, 0.06, 0);
+    }
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
-    uniforms.uPixel.value = pixel;
-    if (width < 800) {
-      points.position.set(0.18, 0.78, 0);
-      points.scale.setScalar(0.46);
-      camera.position.set(0, 0.42, 3.4);
-    } else {
-      points.position.set(0.62, 0.02, 0);
-      points.scale.setScalar(0.95);
-      camera.position.set(0.08, 0.02, 3.3);
-    }
+    const pixel = Math.min(window.devicePixelRatio || 1, quality === "high" ? 1.75 : 1.2);
+    renderer.setPixelRatio(pixel);
+    renderer.setSize(width, height, false);
   };
 
   const onMove = (event: PointerEvent) => {
@@ -297,16 +236,31 @@ export function createEagle(canvas: HTMLCanvasElement, quality: Quality): EagleH
 
   const draw = (now: number) => {
     const elapsed = (now - start) / 1000;
-    const loop = elapsed % 10;
-    uniforms.uTime.value = reduced ? 1.2 : loop;
-    const blinkPhase = loop % 4.2;
-    uniforms.uBlink.value = !reduced && blinkPhase > 4.02 ? 1 : 0;
-    uniforms.uScroll.value = scroll;
-    uniforms.uMouse.value.set(mouse.x, mouse.y);
+    const time = reduced ? 1.2 : elapsed;
+    flap.uTime.value = time;
+    flap.uFlap.value = reduced ? 0.03 : Math.sin(time * 0.62) * 0.08;
+    flap.uScroll.value = scroll;
+    const breath = 1 + Math.sin(time * 0.9) * 0.012;
+    const mobileScale = (canvas.clientWidth || window.innerWidth) < 800 ? 0.78 : 1;
+    const pulse = scale * mobileScale * breath * (1 - scroll * 0.18);
+    root.scale.set(pulse, pulse, pulse);
+    const baseYaw = yaw;
+    const mobile = (canvas.clientWidth || window.innerWidth) < 800;
+    root.rotation.y = baseYaw + Math.sin(time * 0.35) * 0.025 + mouse.x * 0.04;
+    root.rotation.x = pitch + mouse.y * 0.025;
+    root.rotation.z = (mobile ? roll * 0.45 : roll) + Math.sin(time * 0.45) * 0.018;
+    dustMaterial.opacity = 0.28 * (1 - scroll);
+    starMaterial.opacity = 0.4 * (1 - scroll * 0.7);
+    for (const material of materials) {
+      (material as THREE.MeshStandardMaterial).opacity = 1 - scroll * 0.92;
+    }
+    eyeGlow.position.set(root.position.x - 0.28, root.position.y + 0.22, root.position.z - 0.2);
+    eyeGlow.intensity = 0.55;
     renderer.render(scene, camera);
   };
 
   const tick = (now: number) => {
+    if (disposed) return;
     raf = requestAnimationFrame(tick);
     if (paused || document.hidden) return;
     frame += 1;
@@ -314,10 +268,10 @@ export function createEagle(canvas: HTMLCanvasElement, quality: Quality): EagleH
     draw(now);
   };
 
-  resize();
+  place();
   draw(performance.now());
   if (!reduced) raf = requestAnimationFrame(tick);
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", place);
   window.addEventListener("pointermove", onMove);
 
   return {
@@ -329,11 +283,19 @@ export function createEagle(canvas: HTMLCanvasElement, quality: Quality): EagleH
       paused = value;
     },
     dispose() {
+      disposed = true;
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", place);
       window.removeEventListener("pointermove", onMove);
-      geometry.dispose();
-      material.dispose();
+      dustGeometry.dispose();
+      dustMaterial.dispose();
+      starGeometry.dispose();
+      starMaterial.dispose();
+      for (const material of materials) material.dispose();
+      eagle.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) mesh.geometry.dispose();
+      });
       renderer.forceContextLoss();
       renderer.dispose();
     },
