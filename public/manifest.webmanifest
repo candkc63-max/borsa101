@@ -1,0 +1,13 @@
+{
+  "name": "BORSA101",
+  "short_name": "BORSA101",
+  "description": "Ücretsiz finansal analiz platformu",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D14",
+  "theme_color": "#090D14",
+  "lang": "tr",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
