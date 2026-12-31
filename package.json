@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "start": "NODE_ENV=production node --experimental-strip-types server/serve.ts",
+    "start": "node --experimental-strip-types server/serve.ts",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
     "test": "vitest run"

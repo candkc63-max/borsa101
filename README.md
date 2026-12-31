@@ -23,4 +23,4 @@ npm run build
 npm start
 ```
 
-`npm start`, `NODE_ENV=production` ile `dist` klasörünü ve `/api/market` uçunu birlikte sunar. `BORSA101_DEV_FIXTURE` bu sunucuda yok sayılır. Lisanslı veri yoksa uç yine dürüst boş durum döner.
+`npm start`, `server/serve.ts` üzerinden üretim kipinde `dist` klasörünü ve `/api/market` uçunu birlikte sunar. `BORSA101_DEV_FIXTURE` bu sunucuda yok sayılır. Lisanslı veri yoksa uç yine dürüst boş durum döner.
