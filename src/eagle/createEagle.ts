@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { CopyShader } from "three/examples/jsm/shaders/CopyShader.js";
 
 export type EagleHandle = {
   setScroll: (value: number) => void;
@@ -31,6 +32,7 @@ type EagleUniforms = {
   uPixel: { value: number };
   uMap: { value: THREE.Texture | null };
   uHasMap: { value: number };
+  uGain: { value: number };
 };
 
 const DEFORM = `
@@ -57,9 +59,33 @@ vec3 deformEagle(vec3 p, float flap, float time, float scroll) {
 }
 vec3 flowDir(vec3 p) {
   float wing = smoothstep(0.16, 0.7, abs(p.x));
-  vec3 body = normalize(vec3(sign(p.x + 0.0001) * 0.08, 0.12, -1.0));
-  vec3 wingDir = normalize(vec3(sign(p.x + 0.0001), 0.48, -0.12));
-  return normalize(mix(body, wingDir, wing));
+  vec3 body = normalize(vec3(sign(p.x + 0.0001) * 0.04, 0.02, -1.0));
+  vec3 feather = normalize(vec3(sign(p.x + 0.0001) * 0.72, -0.22, -0.38));
+  vec3 tip = normalize(vec3(sign(p.x + 0.0001) * 0.92, 0.28, -0.22));
+  return normalize(mix(body, mix(feather, tip, 0.58), wing));
+}
+`;
+
+const LIGHT = `
+vec3 lightTint(vec3 local, vec3 tex, float seed, float time) {
+  float lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.72);
+  float wing = smoothstep(0.14, 0.7, abs(local.x));
+  float head = (1.0 - wing) * smoothstep(-0.04, 0.22, local.y) * smoothstep(0.08, 0.4, local.z);
+  float beak = head * smoothstep(0.38, 0.7, tex.r) * (1.0 - smoothstep(0.16, 0.4, tex.b));
+  float eye = head * (1.0 - smoothstep(0.03, 0.14, lum));
+  vec3 white = vec3(0.97, 0.99, 1.0);
+  vec3 silver = vec3(0.7, 0.82, 0.96);
+  vec3 blue = vec3(0.16, 0.48, 1.0);
+  vec3 ice = vec3(0.42, 0.74, 1.0);
+  vec3 gold = vec3(1.0, 0.8, 0.34);
+  vec3 dark = vec3(0.015, 0.03, 0.06);
+  vec3 color = mix(silver, white, 0.16 + lum * 0.48);
+  color = mix(color, white, head * smoothstep(0.28, 0.74, lum));
+  color = mix(color, mix(ice, blue, 0.9), wing * (0.92 + 0.08 * (1.0 - lum)));
+  color = mix(color, gold, beak * 0.92 + step(0.968, seed) * 0.94);
+  color = mix(color, dark, eye);
+  color *= mix(0.22 + lum * 0.88, 0.12 + lum * 0.38, wing);
+  return color;
 }
 `;
 
@@ -76,7 +102,7 @@ function firstMesh(root: THREE.Object3D): THREE.Mesh | null {
   return found;
 }
 
-function sampleSurface(mesh: THREE.Mesh, count: number, wingBias = 0) {
+function sampleSurface(mesh: THREE.Mesh, count: number, wingBias = 0, headBias = 0) {
   const geometry = mesh.geometry;
   const position = geometry.getAttribute("position");
   const normal = geometry.getAttribute("normal");
@@ -100,8 +126,10 @@ function sampleSurface(mesh: THREE.Mesh, count: number, wingBias = 0) {
     read(tri, 2, c);
     const area = ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() * 0.5;
     const midX = (a.x + b.x + c.x) / 3;
+    const midZ = (a.z + b.z + c.z) / 3;
     const wing = Math.min(1, Math.max(0, (Math.abs(midX) - 0.18) / 0.55));
-    total += area * (1 + wing * wingBias);
+    const head = Math.min(1, Math.max(0, (midZ - 0.14) / 0.3)) * (1 - wing);
+    total += area * (1 + wing * wingBias + head * headBias);
     areas.push(total);
   }
 
@@ -163,184 +191,194 @@ function sampleSurface(mesh: THREE.Mesh, count: number, wingBias = 0) {
   return sampled;
 }
 
-function flowAt(x: number) {
+function flowAt(x: number, variant: number) {
   const wing = Math.min(1, Math.max(0, (Math.abs(x) - 0.16) / 0.54));
   const sx = Math.sign(x || 1);
-  const body = new THREE.Vector3(sx * 0.08, 0.12, -1).normalize();
-  const wingDir = new THREE.Vector3(sx, 0.48, -0.12).normalize();
-  return body.lerp(wingDir, wing).normalize();
+  const body = new THREE.Vector3(sx * 0.04, 0.02, -1).normalize();
+  const feather = new THREE.Vector3(sx * 0.72, -0.22 + variant * 0.16, -0.38).normalize();
+  const tip = new THREE.Vector3(sx * 0.92, 0.28, -0.22).normalize();
+  return body.lerp(feather.lerp(tip, 0.58), wing).normalize();
 }
 
-function makeFilamentGeometry(surface: THREE.BufferGeometry, count: number) {
+function makeStrandPoints(surface: THREE.BufferGeometry, count: number, samples: number) {
   const src = surface.getAttribute("position");
+  const nrm = surface.getAttribute("normal");
   const uv = surface.getAttribute("uv");
   const seed = surface.getAttribute("aSeed");
   const take = Math.min(count, src.count);
-  const positions = new Float32Array(take * 3);
-  const uvs = new Float32Array(take * 2);
-  const seeds = new Float32Array(take);
-  const flows = new Float32Array(take * 3);
-  const lengths = new Float32Array(take);
+  const total = take * samples;
+  const positions = new Float32Array(total * 3);
+  const uvs = new Float32Array(total * 2);
+  const seeds = new Float32Array(total);
   const step = Math.max(1, Math.floor(src.count / take));
+  const side = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  let out = 0;
   for (let i = 0; i < take; i += 1) {
-    const s = (i * step) % src.count;
+    const s = (i * step + Math.floor(hash(i + 7) * 5)) % src.count;
     const x = src.getX(s);
     const y = src.getY(s);
     const z = src.getZ(s);
-    const dir = flowAt(x);
+    dir.copy(flowAt(x, hash(i + 13) - 0.5));
+    n.set(nrm.getX(s), nrm.getY(s), nrm.getZ(s));
+    side.copy(dir).cross(n);
+    if (side.lengthSq() < 1e-6) side.set(0, 1, 0).cross(dir);
+    side.normalize();
     const wing = Math.min(1, Math.max(0, (Math.abs(x) - 0.16) / 0.54));
-    positions[i * 3] = x;
-    positions[i * 3 + 1] = y;
-    positions[i * 3 + 2] = z;
-    uvs[i * 2] = uv.getX(s);
-    uvs[i * 2 + 1] = uv.getY(s);
-    seeds[i] = seed.getX(s);
-    flows[i * 3] = dir.x;
-    flows[i * 3 + 1] = dir.y;
-    flows[i * 3 + 2] = dir.z;
-    lengths[i] = 0.08 + hash(i + 41) * 0.1 + wing * 0.16;
+    const len = 0.1 + hash(i + 41) * 0.12 + wing * 0.24;
+    const curl = (hash(i + 23) - 0.5) * 0.05;
+    for (let k = 0; k < samples; k += 1) {
+      const t = samples === 1 ? 0 : k / (samples - 1);
+      const bend = Math.sin(t * Math.PI) * curl;
+      positions[out * 3] = x + dir.x * len * t + side.x * bend;
+      positions[out * 3 + 1] = y + dir.y * len * t + side.y * bend;
+      positions[out * 3 + 2] = z + dir.z * len * t + side.z * bend;
+      uvs[out * 2] = uv.getX(s);
+      uvs[out * 2 + 1] = uv.getY(s);
+      seeds[out] = seed.getX(s);
+      out += 1;
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   geometry.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
-  geometry.setAttribute("aFlow", new THREE.BufferAttribute(flows, 3));
-  geometry.setAttribute("aLen", new THREE.BufferAttribute(lengths, 1));
   return geometry;
 }
 
 function makeTrailGeometry(quality: Quality) {
   const curves: THREE.Vector3[][] = [];
-  const tips = [
-    new THREE.Vector3(0.94, 0.32, 0.38),
-    new THREE.Vector3(-0.94, 0.32, 0.38),
-    new THREE.Vector3(0.62, 0.28, 0.22),
-    new THREE.Vector3(-0.55, 0.26, 0.18),
-    new THREE.Vector3(0.12, 0.06, 0.08),
-    new THREE.Vector3(0.0, -0.18, -0.42),
+  const origins = [
+    new THREE.Vector3(0.92, 0.34, 0.36),
+    new THREE.Vector3(0.74, 0.32, 0.2),
+    new THREE.Vector3(0.52, 0.24, 0.04),
+    new THREE.Vector3(0.28, 0.12, -0.1),
+    new THREE.Vector3(-0.72, 0.3, 0.22),
+    new THREE.Vector3(-0.46, 0.2, 0.06),
+    new THREE.Vector3(0.02, -0.14, -0.38),
+    new THREE.Vector3(0.1, 0.2, 0.48),
+    new THREE.Vector3(0.62, 0.08, -0.18),
   ];
-  const strands = quality === "high" ? 18 : 8;
-  tips.forEach((tip, tipIndex) => {
+  const strands = quality === "high" ? 34 : 22;
+  origins.forEach((origin, originIndex) => {
     for (let s = 0; s < strands; s += 1) {
-      const seed = tipIndex * 17 + s * 3;
-      const side = Math.sign(tip.x || (s % 2 === 0 ? 1 : -1));
-      const lift = 0.22 + hash(seed) * 0.55;
-      const back = 0.2 + hash(seed + 2) * 0.62;
-      const out = 0.06 + hash(seed + 4) * 0.2;
-      const drop = hash(seed + 6) > 0.5;
+      const seed = originIndex * 19 + s * 5;
+      const side = Math.sign(origin.x || (s % 2 === 0 ? 1 : -1));
+      const lift = 0.22 + hash(seed) * 0.78;
+      const back = 0.42 + hash(seed + 2) * 1.15;
+      const out = 0.05 + hash(seed + 4) * 0.2;
+      const drop = hash(seed + 6) > 0.48;
       curves.push([
-        tip.clone(),
-        tip.clone().add(new THREE.Vector3(side * out * 0.4, lift * 0.4, -back * 0.16)),
-        tip.clone().add(new THREE.Vector3(side * out, lift * (drop ? 0.3 : 0.95), -back * 0.48)),
-        tip.clone().add(new THREE.Vector3(side * (out + 0.16), drop ? -0.22 : lift * 0.55, -back)),
-        tip.clone().add(new THREE.Vector3(side * (out + 0.28), drop ? -0.48 : 0.08, -back * 1.2)),
+        origin.clone(),
+        origin.clone().add(new THREE.Vector3(side * out * 0.45, lift * 0.42, -back * 0.18)),
+        origin.clone().add(new THREE.Vector3(side * out, lift * (drop ? 0.28 : 1.18), -back * 0.52)),
+        origin.clone().add(new THREE.Vector3(side * (out + 0.1), drop ? -0.16 - hash(seed + 8) * 0.32 : lift * 0.84, -back)),
+        origin.clone().add(new THREE.Vector3(side * (out + 0.16), drop ? -0.46 - hash(seed + 9) * 0.34 : 0.18, -back * 1.45)),
       ]);
     }
   });
-  const samples = quality === "high" ? 30 : 16;
-  const pointCount = curves.length * samples;
-  const pointPos = new Float32Array(pointCount * 3);
-  const pointSeed = new Float32Array(pointCount);
-  const pointFlow = new Float32Array(pointCount * 3);
-  const pointLen = new Float32Array(pointCount);
-  const uvs = new Float32Array(pointCount * 2);
+
+  const samples = quality === "high" ? 48 : 32;
+  const lineCount = curves.length * (samples - 1);
+  const positions = new Float32Array(lineCount * 2 * 3);
+  const seeds = new Float32Array(lineCount * 2);
+  const along = new Float32Array(lineCount * 2);
+  const pointPos = new Float32Array(curves.length * samples * 3);
+  const pointSeed = new Float32Array(curves.length * samples);
+  let line = 0;
   let point = 0;
   curves.forEach((pts, curveIndex) => {
     const sampled = new THREE.CatmullRomCurve3(pts).getPoints(samples - 1);
     sampled.forEach((p, i) => {
-      const next = sampled[Math.min(samples - 1, i + 1)];
-      const dir = next.clone().sub(p);
-      if (dir.lengthSq() < 1e-6) dir.set(0.2, 0.1, -0.4);
-      dir.normalize();
       pointPos[point * 3] = p.x;
       pointPos[point * 3 + 1] = p.y;
       pointPos[point * 3 + 2] = p.z;
       pointSeed[point] = hash(curveIndex * 13 + i);
-      pointFlow[point * 3] = dir.x;
-      pointFlow[point * 3 + 1] = dir.y;
-      pointFlow[point * 3 + 2] = dir.z;
-      pointLen[point] = 0.07 + hash(curveIndex + i) * 0.05;
       point += 1;
+      if (i === 0) return;
+      const prev = sampled[i - 1];
+      const base = line * 6;
+      positions[base] = prev.x;
+      positions[base + 1] = prev.y;
+      positions[base + 2] = prev.z;
+      positions[base + 3] = p.x;
+      positions[base + 4] = p.y;
+      positions[base + 5] = p.z;
+      seeds[line * 2] = hash(curveIndex + 5);
+      seeds[line * 2 + 1] = hash(curveIndex + 5);
+      along[line * 2] = (i - 1) / (samples - 1);
+      along[line * 2 + 1] = i / (samples - 1);
+      line += 1;
     });
   });
+
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  lines.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
+  lines.setAttribute("aAlong", new THREE.BufferAttribute(along, 1));
+  lines.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(lineCount * 4), 2));
   const points = new THREE.BufferGeometry();
   points.setAttribute("position", new THREE.BufferAttribute(pointPos, 3));
   points.setAttribute("aSeed", new THREE.BufferAttribute(pointSeed, 1));
-  points.setAttribute("aFlow", new THREE.BufferAttribute(pointFlow, 3));
-  points.setAttribute("aLen", new THREE.BufferAttribute(pointLen, 1));
-  points.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  return points;
+  points.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(curves.length * samples * 2), 2));
+  return { lines, points };
 }
 
-function makeStreakMaterial(uniforms: EagleUniforms, trail: boolean) {
+function makeLineMaterial(uniforms: EagleUniforms, trail: boolean) {
   return new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    toneMapped: false,
     vertexShader: `
       uniform float uTime;
       uniform float uFlap;
       uniform float uScroll;
-      uniform float uPixel;
       attribute float aSeed;
-      attribute float aLen;
-      attribute vec3 aFlow;
+      attribute float aAlong;
       varying float vSeed;
+      varying float vAlong;
       varying vec3 vLocal;
       varying vec2 vUv;
-      varying vec2 vDir;
       ${DEFORM}
       void main() {
         vSeed = aSeed;
+        vAlong = aAlong;
         vLocal = position;
         vUv = uv;
-        vec3 flow = length(aFlow) > 0.001 ? normalize(aFlow) : flowDir(position);
-        float cycle = fract(uTime * (0.09 + aSeed * 0.07) + aSeed);
-        vec3 origin = position + flow * cycle * ${trail ? "0.05" : "0.016"};
-        vec3 p0 = deformEagle(origin, uFlap, uTime, uScroll);
-        vec3 p1 = deformEagle(origin + flow * aLen, uFlap, uTime, uScroll);
-        vec3 outward = normalize(flow + vec3(0.02, 0.18, 0.0));
-        p0 += outward * uScroll * (0.38 + aSeed * 0.8);
-        p1 += outward * uScroll * (0.38 + aSeed * 0.8);
-        vec4 mv0 = viewMatrix * modelMatrix * vec4(p0, 1.0);
-        vec4 mv1 = viewMatrix * modelMatrix * vec4(p1, 1.0);
-        vec4 clip0 = projectionMatrix * mv0;
-        vec4 clip1 = projectionMatrix * mv1;
-        vec2 delta = clip1.xy / max(0.0001, clip1.w) - clip0.xy / max(0.0001, clip0.w);
-        vDir = length(delta) > 0.0001 ? normalize(vec2(delta.x, -delta.y)) : vec2(1.0, 0.0);
-        gl_Position = clip0;
-        float wing = smoothstep(0.16, 0.74, abs(position.x));
-        float size = mix(${trail ? "9.0" : "7.5"}, ${trail ? "16.0" : "13.0"}, aSeed) * uPixel;
-        size *= mix(0.9, 1.18, wing);
-        gl_PointSize = size * (3.2 / max(0.7, -mv0.z));
+        vec3 p = deformEagle(position, uFlap, uTime, uScroll);
+        float cycle = fract(uTime * (0.1 + aSeed * 0.07) + aSeed);
+        p += flowDir(position) * cycle * ${trail ? "0.08" : "0.012"};
+        vec3 outward = normalize(flowDir(position) + vec3(0.02, 0.16, 0.0));
+        p += outward * uScroll * (0.38 + aSeed * 0.82);
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(p, 1.0);
       }
     `,
     fragmentShader: `
       uniform float uTime;
       uniform float uScroll;
       uniform float uOpacity;
+      uniform float uGain;
+      uniform sampler2D uMap;
+      uniform float uHasMap;
       varying float vSeed;
+      varying float vAlong;
       varying vec3 vLocal;
       varying vec2 vUv;
-      varying vec2 vDir;
+      ${LIGHT}
       void main() {
-        vec2 pc = gl_PointCoord - 0.5;
-        vec2 dir = normalize(vDir);
-        vec2 perp = vec2(-dir.y, dir.x);
-        float along = dot(pc, dir);
-        float across = abs(dot(pc, perp));
-        if (abs(along) > 0.5 || across > 0.5) discard;
-        float filament = exp(-across * across * 240.0) * smoothstep(0.5, 0.04, abs(along));
-        float halo = exp(-across * across * 64.0) * smoothstep(0.5, 0.0, abs(along)) * 0.2;
-        float wing = smoothstep(0.16, 0.74, abs(vLocal.x));
-        vec3 white = vec3(0.95, 0.98, 1.0);
-        vec3 blue = vec3(0.28, 0.64, 1.0);
-        vec3 gold = vec3(1.0, 0.84, 0.46);
-        vec3 color = mix(white, blue, 0.35 + wing * 0.55);
-        color = mix(color, gold, step(0.94, vSeed) * 0.7);
-        float pulse = 0.74 + 0.26 * sin(uTime * 2.6 + vSeed * 14.0);
-        float alpha = (filament + halo) * pulse * uOpacity * ${trail ? "0.68" : "0.62"};
+        vec3 tex = vec3(0.7);
+        if (uHasMap > 0.5 && ${trail ? "false" : "true"}) tex = texture2D(uMap, vUv).rgb;
+        vec3 color = lightTint(vLocal, tex, vSeed, uTime);
+        float fade = ${trail ? "smoothstep(1.0, 0.02, vAlong)" : "mix(1.0, 0.22, vAlong)"};
+        float pulse = 0.74 + 0.26 * sin(uTime * 2.4 + vSeed * 11.0 + vAlong * 9.0);
+        float lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.72);
+        float wing = smoothstep(0.16, 0.72, abs(vLocal.x));
+        float alpha = uOpacity * fade * pulse * ${trail ? "0.78" : "0.22"} * (0.34 + lum * 0.66);
+        alpha *= ${trail ? "1.0" : "mix(1.0, 0.38, wing)"};
+        color *= ${trail ? "1.18" : "1.02"} * uGain;
         alpha *= 1.0 - smoothstep(0.12, 0.9, uScroll);
         if (alpha < 0.02) discard;
         gl_FragColor = vec4(color, alpha);
@@ -349,76 +387,19 @@ function makeStreakMaterial(uniforms: EagleUniforms, trail: boolean) {
   });
 }
 
-function makeMeshMaterial(uniforms: EagleUniforms) {
-  return new THREE.ShaderMaterial({
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    vertexShader: `
-      uniform float uTime;
-      uniform float uFlap;
-      uniform float uScroll;
-      varying vec3 vNormal;
-      varying vec3 vView;
-      varying vec3 vLocal;
-      varying vec2 vUv;
-      ${DEFORM}
-      void main() {
-        vec3 p = deformEagle(position, uFlap, uTime, uScroll);
-        vLocal = position;
-        vUv = uv;
-        vec4 world = modelMatrix * vec4(p, 1.0);
-        vec4 view = viewMatrix * world;
-        vView = -view.xyz;
-        vNormal = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * view;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform float uScroll;
-      uniform float uOpacity;
-      uniform sampler2D uMap;
-      uniform float uHasMap;
-      varying vec3 vNormal;
-      varying vec3 vView;
-      varying vec3 vLocal;
-      varying vec2 vUv;
-      void main() {
-        vec3 normal = normalize(vNormal);
-        vec3 view = normalize(vView);
-        float fresnel = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 2.4);
-        float wing = smoothstep(0.2, 0.78, abs(vLocal.x));
-        float feet = smoothstep(-0.16, -0.4, vLocal.y);
-        float lum = 0.45;
-        if (uHasMap > 0.5) {
-          vec3 tex = texture2D(uMap, vUv).rgb;
-          lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.48);
-        }
-        vec3 white = vec3(0.9, 0.95, 1.0);
-        vec3 blue = vec3(0.28, 0.62, 1.0);
-        vec3 color = mix(white, blue, wing * 0.62);
-        color *= 0.28 + lum * 0.45 + fresnel * 0.7;
-        float alpha = (0.04 + fresnel * 0.14 + lum * 0.04) * uOpacity;
-        alpha *= 1.0 - feet * 0.7;
-        alpha *= 1.0 - smoothstep(0.0, 0.16, uScroll);
-        if (alpha < 0.01) discard;
-        gl_FragColor = vec4(color, alpha);
-      }
-    `,
-  });
-}
-
-function makePointMaterial(uniforms: EagleUniforms, mode: "body" | "drift" | "glow") {
+function makePointMaterial(uniforms: EagleUniforms, mode: "body" | "glow" | "drift" | "trail" | "spark" | "core" | "strand") {
+  const glow = mode === "glow";
   const drift = mode === "drift";
-  const glowPass = mode === "glow";
+  const trail = mode === "trail";
+  const spark = mode === "spark";
+  const core = mode === "core";
+  const strand = mode === "strand";
   return new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    toneMapped: false,
     vertexShader: `
       uniform float uTime;
       uniform float uFlap;
@@ -436,67 +417,130 @@ function makePointMaterial(uniforms: EagleUniforms, mode: "body" | "drift" | "gl
         vUv = uv;
         vec3 p = deformEagle(position, uFlap, uTime, uScroll);
         float wing = smoothstep(0.18, 0.78, abs(position.x));
-        float leave = ${drift ? "1.0" : "0.0"};
+        float leave = ${drift || trail ? "1.0" : "0.0"};
         float cycle = fract(uTime * (0.07 + aSeed * 0.06) + aSeed);
-        vec3 outward = normalize(vec3(0.55 + sign(position.x + 0.0001) * 0.35, 0.42 + aSeed * 0.4, 0.08));
-        p += outward * leave * cycle * (0.12 + wing * 0.7);
-        p.y -= leave * cycle * (0.08 + aSeed * 0.28);
+        vec3 outward = normalize(flowDir(position) + vec3(0.0, 0.16, 0.0));
+        p += flowDir(position) * ${trail ? "cycle * 0.07" : "0.0"};
+        p += outward * leave * cycle * (${trail ? "0.16" : "0.1"} + wing * 0.55);
         p += outward * uScroll * (0.35 + aSeed * 0.9);
         vDrift = leave * cycle;
         vec4 view = viewMatrix * modelMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * view;
         float head = (1.0 - wing) * smoothstep(-0.02, 0.28, position.y);
-        float size = mix(${glowPass ? "6.2" : "2.6"}, ${glowPass ? "10.5" : "4.8"}, aSeed) * uPixel;
-        size *= mix(0.88, 1.62, wing);
-        size *= mix(1.0, 0.8, head);
-        size *= ${drift ? "1.35" : "1.0"};
-        gl_PointSize = size * (3.55 / max(0.7, -view.z));
+        float size = mix(${glow ? "5.4" : spark ? "3.4" : trail ? "5.2" : strand ? "1.55" : core ? "1.7" : "1.2"}, ${glow ? "8.6" : spark ? "5.4" : trail ? "7.8" : strand ? "2.5" : core ? "2.6" : "2.0"}, aSeed) * uPixel;
+        size *= mix(0.92, 1.18, wing);
+        size *= mix(1.0, ${core ? "1.15" : "0.78"}, head);
+        size *= ${drift || trail ? "1.18" : "1.0"};
+        gl_PointSize = size * (3.4 / max(0.7, -view.z));
       }
     `,
     fragmentShader: `
       uniform float uTime;
       uniform float uScroll;
       uniform float uOpacity;
+      uniform float uGain;
       uniform sampler2D uMap;
       uniform float uHasMap;
       varying float vSeed;
       varying vec3 vLocal;
       varying vec2 vUv;
       varying float vDrift;
+      ${LIGHT}
       void main() {
         vec2 pc = gl_PointCoord - 0.5;
         float d = length(pc);
         if (d > 0.5) discard;
-        float glow = smoothstep(0.5, ${glowPass ? "0.0" : "0.02"}, d);
-        float wing = smoothstep(0.18, 0.78, abs(vLocal.x));
-        float head = (1.0 - wing) * smoothstep(-0.02, 0.26, vLocal.y);
-        float feet = smoothstep(-0.16, -0.4, vLocal.y);
-        float lum = 0.5;
-        if (uHasMap > 0.5) {
-          vec3 tex = texture2D(uMap, vUv).rgb;
-          lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.42);
-        }
-        float twinkle = 0.74 + 0.26 * sin(uTime * 2.4 + vSeed * 18.0);
-        vec3 white = vec3(0.96, 0.98, 1.0);
-        vec3 silver = vec3(0.78, 0.86, 0.96);
-        vec3 blue = vec3(0.26, 0.62, 1.0);
-        vec3 gold = vec3(1.0, 0.84, 0.46);
-        vec3 dark = vec3(0.05, 0.08, 0.14);
-        float eye = head * (1.0 - smoothstep(0.1, 0.28, lum));
-        vec3 color = mix(silver, white, 0.25 + lum * 0.7);
-        color = mix(color, white, head * smoothstep(0.22, 0.62, lum));
-        color = mix(color, blue, wing * 0.9);
-        color = mix(color, white, (1.0 - wing) * 0.22);
-        color = mix(color, gold, step(0.9, vSeed) * 0.75 + head * smoothstep(0.66, 0.9, lum) * 0.22);
-        color = mix(color, dark, eye * 0.82);
-        float alpha = glow * twinkle * uOpacity * (${glowPass ? "0.2" : "0.5"} + lum * 0.46);
-        alpha *= mix(1.0, 0.78, wing * (1.0 - lum * 0.35));
-        alpha *= 1.0 - eye * 0.15;
-        alpha *= mix(1.0, 0.35, feet);
-        alpha *= 1.0 - vDrift * 0.35;
+        float glow = smoothstep(0.5, ${glow ? "0.0" : "0.06"}, d);
+        vec3 tex = vec3(0.72);
+        if (uHasMap > 0.5 && ${trail ? "false" : "true"}) tex = texture2D(uMap, vUv).rgb;
+        float lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.72);
+        vec3 color = lightTint(vLocal, tex, ${spark ? "0.99" : "vSeed"}, uTime);
+        if (${spark ? "true" : "false"}) color = vec3(1.0, 0.84, 0.42);
+        if (${core ? "true" : "false"}) color = mix(color, vec3(0.98, 0.99, 1.0), 0.22);
+        color *= uGain;
+        float twinkle = 0.78 + 0.22 * sin(uTime * 2.8 + vSeed * 18.0);
+        float wingMask = smoothstep(0.16, 0.72, abs(vLocal.x));
+        float alpha = glow * twinkle * uOpacity * (${glow ? "0.028" : spark ? "0.92" : trail ? "0.64" : strand ? "0.38" : core ? "0.11" : "0.06"} + lum * ${core || strand ? "0.1" : "0.06"});
+        alpha *= ${trail || spark ? "1.0" : "mix(1.0, 0.12, wingMask)"};
+        alpha *= ${core ? "mix(1.0, 0.42, wingMask)" : "1.0"};
+        alpha *= 1.0 - vDrift * 0.25;
         alpha *= 1.0 - smoothstep(0.16, 0.92, uScroll);
-        if (alpha < 0.02) discard;
+        if (alpha < 0.015) discard;
         gl_FragColor = vec4(color, alpha);
+      }
+    `,
+  });
+}
+
+function makeEyeMaterial(uniforms: EagleUniforms) {
+  return new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    toneMapped: false,
+    vertexShader: `
+      uniform float uTime;
+      uniform float uFlap;
+      uniform float uScroll;
+      uniform float uPixel;
+      varying vec3 vLocal;
+      varying vec2 vUv;
+      ${DEFORM}
+      void main() {
+        vLocal = position;
+        vUv = uv;
+        vec3 p = deformEagle(position, uFlap, uTime, uScroll);
+        vec4 view = viewMatrix * modelMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = 4.6 * uPixel * (3.4 / max(0.7, -view.z));
+      }
+    `,
+    fragmentShader: `
+      uniform float uScroll;
+      uniform float uOpacity;
+      uniform sampler2D uMap;
+      uniform float uHasMap;
+      varying vec3 vLocal;
+      varying vec2 vUv;
+      void main() {
+        vec2 pc = gl_PointCoord - 0.5;
+        if (length(pc) > 0.5) discard;
+        float wing = smoothstep(0.14, 0.7, abs(vLocal.x));
+        float head = (1.0 - wing) * smoothstep(-0.04, 0.22, vLocal.y) * smoothstep(0.08, 0.4, vLocal.z);
+        vec3 tex = uHasMap > 0.5 ? texture2D(uMap, vUv).rgb : vec3(0.7);
+        float lum = pow(dot(tex, vec3(0.30, 0.52, 0.18)), 0.72);
+        float eye = head * (1.0 - smoothstep(0.03, 0.13, lum));
+        float alpha = eye * uOpacity * (1.0 - smoothstep(0.16, 0.92, uScroll));
+        if (alpha < 0.08) discard;
+        gl_FragColor = vec4(0.02, 0.03, 0.06, alpha);
+      }
+    `,
+  });
+}
+
+function makeStarMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+    uniforms: {
+      uOpacity: { value: 0.5 },
+    },
+    vertexShader: `
+      void main() {
+        vec4 view = viewMatrix * modelMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = 2.2;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      void main() {
+        vec2 pc = gl_PointCoord - 0.5;
+        if (length(pc) > 0.5) discard;
+        gl_FragColor = vec4(0.62, 0.77, 1.0, uOpacity);
       }
     `,
   });
@@ -526,10 +570,11 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05070d);
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
-  renderer.setClearColor(0x05070d, 1);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const background = new THREE.Color().setRGB(5 / 255, 7 / 255, 13 / 255, THREE.LinearSRGBColorSpace);
+  scene.background = background;
+  renderer.setClearColor(background, 1);
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 
   const loader = new GLTFLoader();
   let gltf;
@@ -553,7 +598,7 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
   const pixel = Math.min(window.devicePixelRatio || 1, quality === "high" ? 1.75 : 1.2);
   const sourceMaterial = source.material;
   const sourceMap = !Array.isArray(sourceMaterial) && "map" in sourceMaterial ? (sourceMaterial.map as THREE.Texture | null) : null;
-  if (sourceMap) sourceMap.colorSpace = THREE.SRGBColorSpace;
+  if (sourceMap) sourceMap.colorSpace = THREE.NoColorSpace;
   const uniforms: EagleUniforms = {
     uTime: { value: 0 },
     uFlap: { value: 0 },
@@ -562,19 +607,22 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
     uPixel: { value: pixel },
     uMap: { value: sourceMap },
     uHasMap: { value: sourceMap ? 1 : 0 },
+    uGain: { value: quality === "high" ? 1 : 1.28 },
   };
-  const meshMaterial = makeMeshMaterial(uniforms);
   const pointMaterial = makePointMaterial(uniforms, "body");
   const glowMaterial = makePointMaterial(uniforms, "glow");
+  const coreMaterial = makePointMaterial(uniforms, "core");
   const driftMaterial = makePointMaterial(uniforms, "drift");
-  const filamentMaterial = makeStreakMaterial(uniforms, false);
-  const trailMaterial = makeStreakMaterial(uniforms, true);
+  const trailPointMaterial = makePointMaterial(uniforms, "trail");
+  const sparkMaterial = makePointMaterial(uniforms, "spark");
+  const strandMaterial = makePointMaterial(uniforms, "strand");
+  const eyeMaterial = makeEyeMaterial(uniforms);
+  const trailLineMaterial = makeLineMaterial(uniforms, true);
 
   eagle.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.material = meshMaterial;
-    mesh.castShadow = false;
+    mesh.visible = false;
   });
 
   const box = new THREE.Box3().setFromObject(eagle);
@@ -587,30 +635,49 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
   root.scale.setScalar(scale);
   scene.add(root);
 
-  const surfaceCount = quality === "high" ? 96000 : 30000;
-  const surfaceGeometry = sampleSurface(source, surfaceCount, 2.1);
+  const surfaceCount = quality === "high" ? 14000 : 13000;
+  const surfaceGeometry = sampleSurface(source, surfaceCount, 0.55, 4.4);
   const surface = new THREE.Points(surfaceGeometry, pointMaterial);
   eagle.add(surface);
 
-  const glowCount = quality === "high" ? 9000 : 2800;
-  const glowGeometry = sampleSurface(source, glowCount, 1.1);
+  const glowCount = quality === "high" ? 1800 : 1600;
+  const glowGeometry = sampleSurface(source, glowCount, 0.8, 2.8);
   const glow = new THREE.Points(glowGeometry, glowMaterial);
   eagle.add(glow);
 
-  const filamentGeometry = makeFilamentGeometry(surfaceGeometry, quality === "high" ? 30000 : 8500);
-  const filaments = new THREE.Points(filamentGeometry, filamentMaterial);
-  eagle.add(filaments);
+  const coreCount = quality === "high" ? 5200 : 4800;
+  const coreGeometry = sampleSurface(source, coreCount, 0.05, 7.2);
+  const core = new THREE.Points(coreGeometry, coreMaterial);
+  eagle.add(core);
 
-  const driftCount = quality === "high" ? 3200 : 900;
-  const driftGeometry = sampleSurface(source, driftCount, 2.4);
+  const eyeCount = quality === "high" ? 2400 : 1000;
+  const eyeGeometry = sampleSurface(source, eyeCount, 0.1, 8);
+  const eyes = new THREE.Points(eyeGeometry, eyeMaterial);
+  eagle.add(eyes);
+
+  const filamentSource = sampleSurface(source, quality === "high" ? 14000 : 13000, 2.6, 2.2);
+  const strandGeometry = makeStrandPoints(filamentSource, quality === "high" ? 13000 : 12000, quality === "high" ? 9 : 8);
+  filamentSource.dispose();
+  const strands = new THREE.Points(strandGeometry, strandMaterial);
+  eagle.add(strands);
+
+  const driftCount = quality === "high" ? 2400 : 800;
+  const driftGeometry = sampleSurface(source, driftCount, 2.6, 0.4);
   const drift = new THREE.Points(driftGeometry, driftMaterial);
   eagle.add(drift);
 
-  const trailGeometry = makeTrailGeometry(quality);
-  const trails = new THREE.Points(trailGeometry, trailMaterial);
-  eagle.add(trails);
+  const sparkCount = quality === "high" ? 1600 : 1400;
+  const sparkGeometry = sampleSurface(source, sparkCount, 1.8, 1.4);
+  const sparks = new THREE.Points(sparkGeometry, sparkMaterial);
+  eagle.add(sparks);
 
-  const starCount = quality === "high" ? 280 : 100;
+  const trails = makeTrailGeometry(quality);
+  const trailLines = new THREE.LineSegments(trails.lines, trailLineMaterial);
+  const trailPoints = new THREE.Points(trails.points, trailPointMaterial);
+  eagle.add(trailLines);
+  eagle.add(trailPoints);
+
+  const starCount = quality === "high" ? 360 : 120;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i += 1) {
     starPos[i * 3] = (hash(i + 3) - 0.2) * 6.4;
@@ -619,23 +686,17 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
   }
   const starGeometry = new THREE.BufferGeometry();
   starGeometry.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-  const starMaterial = new THREE.PointsMaterial({
-    color: 0x9ec4ff,
-    size: 0.016,
-    transparent: true,
-    opacity: 0.46,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  const starMaterial = makeStarMaterial();
   const stars = new THREE.Points(starGeometry, starMaterial);
   scene.add(stars);
 
-  const composer = quality === "high" ? new EffectComposer(renderer) : null;
-  const bloom = quality === "high" ? new UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.55, 0.32) : null;
-  if (composer && bloom) {
+  const composer = new EffectComposer(renderer);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.12, 0.24, 0.9);
+  const copyPass = new ShaderPass(CopyShader);
+  if (composer && bloom && copyPass) {
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    composer.addPass(copyPass);
   }
 
   let paused = false;
@@ -655,7 +716,7 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
       camera.position.set(-2.5, 1.78, -2.05);
       camera.lookAt(-0.12, 1.48, 0);
     } else {
-      root.position.set(1.9, 0.18, 0);
+      root.position.set(2.02, 0.16, 0);
       root.rotation.set(pitch, yaw, roll);
       camera.position.set(-0.35, 0.24, -1.72);
       camera.lookAt(2.72, 0.1, 0);
@@ -663,12 +724,12 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
     const nextPixel = Math.min(window.devicePixelRatio || 1, quality === "high" ? 1.75 : 1.2);
-    uniforms.uPixel.value = nextPixel;
+    uniforms.uPixel.value = nextPixel * (width < 800 ? 0.7 : 1);
+    bloom.strength = width < 800 ? 0.05 : 0.12;
     renderer.setPixelRatio(nextPixel);
     renderer.setSize(width, height, false);
-    composer?.setPixelRatio(nextPixel);
-    composer?.setSize(width, height);
-    bloom?.setSize(width, height);
+    composer.setPixelRatio(nextPixel);
+    composer.setSize(width, height);
   };
 
   const onMove = (event: PointerEvent) => {
@@ -685,15 +746,14 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
     uniforms.uOpacity.value = 1 - scroll * 0.08;
     const breath = 1 + Math.sin(time * 0.9) * 0.01;
     const mobile = (canvas.clientWidth || window.innerWidth) < 800;
-    const viewScale = mobile ? 0.54 : 1.02;
+    const viewScale = mobile ? 0.54 : 1.12;
     const pulse = scale * viewScale * breath * (1 - scroll * 0.06);
     root.scale.set(pulse, pulse, pulse);
     root.rotation.y = yaw + Math.sin(time * 0.32) * 0.02 + mouse.x * 0.03;
     root.rotation.x = pitch + mouse.y * 0.018;
     root.rotation.z = (mobile ? roll * 0.35 : roll) + Math.sin(time * 0.42) * 0.012;
-    starMaterial.opacity = 0.42 * (1 - scroll * 0.8);
-    if (composer) composer.render();
-    else renderer.render(scene, camera);
+    starMaterial.uniforms.uOpacity.value = 0.46 * (1 - scroll * 0.8);
+    composer.render();
   };
 
   const tick = (now: number) => {
@@ -726,19 +786,27 @@ export async function createEagle(canvas: HTMLCanvasElement, quality: Quality): 
       window.removeEventListener("pointermove", onMove);
       surfaceGeometry.dispose();
       glowGeometry.dispose();
-      filamentGeometry.dispose();
+      coreGeometry.dispose();
+      eyeGeometry.dispose();
+      strandGeometry.dispose();
       driftGeometry.dispose();
-      trailGeometry.dispose();
+      sparkGeometry.dispose();
+      trails.lines.dispose();
+      trails.points.dispose();
       starGeometry.dispose();
-      meshMaterial.dispose();
       pointMaterial.dispose();
       glowMaterial.dispose();
+      coreMaterial.dispose();
+      eyeMaterial.dispose();
       driftMaterial.dispose();
-      filamentMaterial.dispose();
-      trailMaterial.dispose();
+      trailPointMaterial.dispose();
+      sparkMaterial.dispose();
+      strandMaterial.dispose();
+      trailLineMaterial.dispose();
       starMaterial.dispose();
-      composer?.dispose();
-      bloom?.dispose();
+      composer.dispose();
+      bloom.dispose();
+      copyPass.dispose();
       eagle.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (mesh.isMesh) mesh.geometry.dispose();

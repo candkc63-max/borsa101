@@ -170,7 +170,7 @@ img { max-width: 100%; }
   gap: 18px;
   width: 156px;
   padding: 14px 8px 14px 18px;
-  background: linear-gradient(90deg, rgba(5,7,13,0), rgba(5,7,13,0.78) 34%, rgba(5,7,13,0.94));
+  background: linear-gradient(90deg, rgba(5,7,13,0.18), rgba(5,7,13,0.88) 28%, rgba(5,7,13,0.97));
 }
 .hero-side div {
   display: flex;

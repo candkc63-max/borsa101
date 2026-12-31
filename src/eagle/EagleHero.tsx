@@ -16,7 +16,7 @@ export function EagleHero({ scroll }: { scroll: number }) {
     canvas.className = "hero-canvas";
     canvas.setAttribute("aria-hidden", "true");
     host.appendChild(canvas);
-    const quality = window.innerWidth < 800 || (navigator.hardwareConcurrency ?? 8) <= 4 ? "low" : "high";
+    const quality = window.innerWidth < 800 || (navigator.hardwareConcurrency ?? 8) <= 2 ? "low" : "high";
     let cancelled = false;
     let handle: EagleHandle | null = null;
 
