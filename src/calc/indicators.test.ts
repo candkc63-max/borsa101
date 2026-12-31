@@ -4,6 +4,8 @@ import { missingIsNotZero, validateBars, validateQuote } from "./validate";
 import { ratioAllowed } from "./sectors";
 import { applyFilters, buildRow, runScan, EMPTY_FILTERS } from "./screen";
 import type { Bar } from "./indicators";
+import { parseLocaleNumber } from "../lib/format";
+import { foldSearch } from "../lib/search";
 
 function series(closes: number[]): Bar[] {
   return closes.map((close, index) => ({
@@ -31,8 +33,17 @@ describe("indicators", () => {
     expect(values[14]).toBe(100);
   });
 
+  it("returns RSI 50 for a flat series", () => {
+    const values = rsi(Array.from({ length: 20 }, () => 10), 14);
+    expect(values[14]).toBe(50);
+  });
+
   it("measures distance to the 52-week high", () => {
-    expect(distanceToHigh([10, 12, 11], 9, 252)).toBeCloseTo(25, 8);
+    expect(distanceToHigh([10, 12, 11], 9, 3)).toBeCloseTo(25, 8);
+  });
+
+  it("does not treat a short history as a 52-week high", () => {
+    expect(distanceToHigh([10, 12, 11], 9, 252)).toBeNull();
   });
 
   it("detects a close above the prior window high", () => {
@@ -92,6 +103,19 @@ describe("screen", () => {
     );
     expect(row.pe).toBeNull();
     expect(applyFilters([row], { ...EMPTY_FILTERS, peMax: 10 })).toHaveLength(0);
+  });
+
+  it("matches tickers that contain I when the query is lowercase ASCII", () => {
+    const row = buildRow("ISCTR", "İş Bankası C", undefined, undefined, null, undefined);
+    expect(foldSearch("ISCTR")).toBe("isctr");
+    expect(applyFilters([row], { ...EMPTY_FILTERS, search: "isctr" })).toHaveLength(1);
+    expect(applyFilters([row], { ...EMPTY_FILTERS, search: "bimas" })).toHaveLength(0);
+  });
+
+  it("reads Turkish thousands and decimal separators", () => {
+    expect(parseLocaleNumber("1.234,50")).toBeCloseTo(1234.5, 8);
+    expect(parseLocaleNumber("12,5")).toBeCloseTo(12.5, 8);
+    expect(parseLocaleNumber("1.234")).toBe(1234);
   });
 
   it("runs the relative strength scan only when the index series exists", () => {

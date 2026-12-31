@@ -10,7 +10,7 @@ import { formatTime } from "../lib/format";
 
 export function HomePage({ onTheme }: { onTheme: () => void }) {
   const [scroll, setScroll] = useState(0);
-  const { bundle, rows } = useMarket();
+  const { loading, error, bundle, rows } = useMarket();
   const priced = rows.filter((row) => row.price != null).length;
 
   useEffect(() => {
@@ -76,7 +76,7 @@ export function HomePage({ onTheme }: { onTheme: () => void }) {
         <section id="piyasa" className="card">
           <h2 className="section-title">Piyasa özeti</h2>
           <p className="muted">
-            {bundle?.providers.market.note ?? "Veri durumu yükleniyor."} Fiyatı olan sembol: {priced}. Güncelleme: {formatTime(bundle?.asOf ?? null)}.
+            {loading ? "Veri durumu yükleniyor." : error ?? bundle?.providers.market.note ?? "Veri durumu alınamadı."} Fiyatı olan sembol: {priced}. Güncelleme: {formatTime(bundle?.asOf ?? null)}.
           </p>
           {bundle?.fixture ? <p className="banner">Geliştirme örneği açık. Bu sayılar piyasa verisi değildir.</p> : null}
         </section>

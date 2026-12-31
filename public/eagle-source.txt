@@ -4,3 +4,4 @@ Source: Mint, Flying Bald Eagle
 https://mint.gg/free-3d-models/flying-bald-eagle
 License: CC0 1.0 Universal
 The file is an unrigged static GLB. Wing motion is a Three.js vertex deformation, not a skeletal rig.
+The homepage draws this mesh as white, electric blue, silver, and slight gold light particles. The brown photo texture is not shown.

@@ -13,7 +13,7 @@ export function ScanPage({ forced }: { forced?: ScanId }) {
   const params = useParams();
   const id = forced ?? params.scanId;
   const scan = SCANS.find((item) => item.id === id);
-  const { bundle, rows } = useMarket();
+  const { loading, error, bundle, rows } = useMarket();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<CardSize>("square");
   const matched = useMemo(() => (isScan(id) ? runScan(id, rows) : []), [id, rows]);
@@ -40,7 +40,9 @@ export function ScanPage({ forced }: { forced?: ScanId }) {
         <strong>Formül.</strong> {scan.formula}
       </div>
       <p className="muted">Gerekli veri: {scan.needs} Bu liste bir kâr yöntemi veya alım önerisi değildir.</p>
-      {!ready ? <div className="banner">Bu tarama için doğrulanmış veri yok. Sonuç üretilmedi.</div> : null}
+      {loading ? <p>Yükleniyor</p> : null}
+      {error ? <div className="banner">{error}</div> : null}
+      {!loading && !ready ? <div className="banner">Bu tarama için doğrulanmış veri yok. Sonuç üretilmedi.</div> : null}
       {bundle?.fixture ? <div className="banner">Geliştirme örneği. Bu sayılar piyasa verisi değildir.</div> : null}
       <div className="table-wrap">
         <table>
@@ -84,7 +86,16 @@ export function ScanPage({ forced }: { forced?: ScanId }) {
             if (!canvas) return;
             const sample = matched[0];
             const meta = sample ? scanValue(id, sample) : { label: "Değer", value: "—" };
-            drawScanCard(canvas, size, scan.title, ready ? matched : [], bundle?.asOf ?? null, meta.label, (row) => scanValue(id, row).value);
+            drawScanCard(
+              canvas,
+              size,
+              scan.title,
+              ready ? matched : [],
+              bundle?.asOf ?? null,
+              meta.label,
+              (row) => scanValue(id, row).value,
+              Boolean(bundle?.fixture),
+            );
             downloadCanvas(canvas, `borsa101-${id}-${size}.png`);
           }}
         >

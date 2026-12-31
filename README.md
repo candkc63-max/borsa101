@@ -20,4 +20,7 @@ npm test
 npm run typecheck
 npm run lint
 npm run build
+npm start
 ```
+
+`npm start`, `dist` klasörünü ve `/api/market` uçunu birlikte sunar. Lisanslı veri yoksa uç yine dürüst boş durum döner.

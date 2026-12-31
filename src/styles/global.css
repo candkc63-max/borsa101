@@ -94,14 +94,19 @@ img { max-width: 100%; }
   align-items: center;
   gap: 16px;
   padding: 16px 28px;
-  transition: background 200ms ease, backdrop-filter 200ms ease, border-color 200ms ease;
+  color: #f8fbff;
+  transition: background 200ms ease, backdrop-filter 200ms ease, border-color 200ms ease, color 200ms ease;
   border-bottom: 1px solid transparent;
 }
 .site-nav.scrolled {
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: blur(14px);
   border-bottom-color: var(--border);
+  color: var(--text);
 }
+.site-nav.scrolled .nav-links { color: var(--muted); }
+.site-nav.scrolled .nav-links a[aria-current="page"] { color: var(--text); }
+.site-nav .btn-ghost { color: inherit; border-color: color-mix(in srgb, currentColor 28%, transparent); }
 .brand {
   display: inline-flex;
   align-items: center;
@@ -135,7 +140,7 @@ img { max-width: 100%; }
 .hero-copy {
   position: relative;
   z-index: 2;
-  width: min(680px, calc(100% - 48px));
+  width: min(440px, 34vw);
   padding: 22vh 0 0 7vw;
 }
 .eyebrow {
@@ -157,12 +162,15 @@ img { max-width: 100%; }
 .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .hero-side {
   position: absolute;
-  right: 28px;
+  right: 18px;
   z-index: 4;
-  top: 50%;
-  transform: translateY(-40%);
+  top: 38%;
+  transform: translateY(-20%);
   display: grid;
   gap: 18px;
+  width: 156px;
+  padding: 14px 8px 14px 18px;
+  background: linear-gradient(90deg, rgba(5,7,13,0), rgba(5,7,13,0.78) 34%, rgba(5,7,13,0.94));
 }
 .hero-side div {
   display: flex;
@@ -319,11 +327,11 @@ td.right, th.right { text-align: right; }
   .nav-links, .nav-cta { display: none; }
   .menu-btn { display: inline-flex; }
   .site-nav { grid-template-columns: 1fr auto; padding: 12px 16px; }
-  .hero-copy { width: auto; padding: 54vh 20px 0; }
+  .hero-copy { width: auto; padding: 50vh 20px 0; }
   .hero-side { display: none; }
-  .hero-shade { background: linear-gradient(180deg, rgba(5,7,13,0.15) 0%, rgba(5,7,13,0.35) 42%, rgba(5,7,13,0.92) 68%); }
-  .hero-bottom { left: 20px; right: 20px; }
-  .hero-tools { left: 20px; bottom: 78px; }
+  .hero-shade { background: linear-gradient(180deg, rgba(5,7,13,0.08) 0%, rgba(5,7,13,0.28) 38%, rgba(5,7,13,0.92) 64%); }
+  .hero-bottom { left: 20px; right: 20px; bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .hero-tools { left: 20px; bottom: calc(112px + env(safe-area-inset-bottom)); }
   .grid-3, .grid-2, .app-shell, .app-shell.collapsed { grid-template-columns: 1fr; }
   .sidebar { display: none; }
   .mobile-nav {

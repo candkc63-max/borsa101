@@ -2,14 +2,8 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { applyFilters, EMPTY_FILTERS, type ScreenFilters } from "../calc/screen";
 import { profileLabel, ratioAllowed } from "../calc/sectors";
-import { formatNumber, formatPct, tone } from "../lib/format";
+import { formatNumber, formatPct, parseLocaleNumber, tone } from "../lib/format";
 import { useMarket } from "../state/useMarket";
-
-function parse(value: string): number | null {
-  if (!value.trim()) return null;
-  const number = Number(value.replace(",", "."));
-  return Number.isFinite(number) ? number : null;
-}
 
 export function ScreenerPage() {
   const { loading, error, bundle, rows } = useMarket();
@@ -19,7 +13,7 @@ export function ScreenerPage() {
   const [search, setSearch] = useState("");
   const hasBars = Boolean(bundle && Object.keys(bundle.bars).length);
   const hasQuotes = Boolean(bundle?.quotes.some((quote) => quote.price != null));
-  const visible = useMemo(() => applyFilters(rows, { ...filters, search, priceMin: parse(priceMin), rsiMin: parse(rsiMin) }), [rows, filters, search, priceMin, rsiMin]);
+  const visible = useMemo(() => applyFilters(rows, { ...filters, search, priceMin: parseLocaleNumber(priceMin), rsiMin: parseLocaleNumber(rsiMin) }), [rows, filters, search, priceMin, rsiMin]);
 
   return (
     <div className="page">
@@ -45,7 +39,7 @@ export function ScreenerPage() {
           F/K en çok
           <input
             disabled={!bundle || !Object.values(bundle.fundamentals).some((item) => ratioAllowed(item.profile, "pe") && item.pe != null)}
-            onChange={(event) => setFilters((current) => ({ ...current, peMax: parse(event.target.value) }))}
+            onChange={(event) => setFilters((current) => ({ ...current, peMax: parseLocaleNumber(event.target.value) }))}
           />
         </label>
         <label>

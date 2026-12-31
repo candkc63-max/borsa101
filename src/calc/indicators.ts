@@ -50,7 +50,11 @@ export function rsi(closes: number[], period = 14): Array<number | null> {
   }
   gain /= period;
   loss /= period;
-  const value = (up: number, down: number) => (down === 0 ? 100 : 100 - 100 / (1 + up / down));
+  const value = (up: number, down: number) => {
+    if (down === 0 && up === 0) return 50;
+    if (down === 0) return 100;
+    return 100 - 100 / (1 + up / down);
+  };
   out[period] = value(gain, loss);
   for (let index = period + 1; index < closes.length; index += 1) {
     const diff = closes[index] - closes[index - 1];
@@ -91,8 +95,9 @@ export function lastNumber(values: Array<number | null>): number | null {
 }
 
 export function distanceToHigh(highs: number[], close: number, window = 252): number | null {
-  if (!highs.length || !(close > 0)) return null;
-  const start = Math.max(0, highs.length - Math.floor(window));
+  const span = Math.floor(window);
+  if (span < 1 || highs.length < span || !(close > 0)) return null;
+  const start = highs.length - span;
   let max = -Infinity;
   for (let index = start; index < highs.length; index += 1) max = Math.max(max, highs[index]);
   if (!(max > 0)) return null;

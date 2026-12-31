@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createEagle, type EagleHandle } from "./createEagle";
+import { createEagle, EagleLoadError, type EagleHandle } from "./createEagle";
 
 export function EagleHero({ scroll }: { scroll: number }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -23,12 +23,7 @@ export function EagleHero({ scroll }: { scroll: number }) {
     createEagle(canvas, quality)
       .then((created) => {
         if (cancelled) {
-          created?.dispose();
-          return;
-        }
-        if (!created) {
-          queueMicrotask(() => setFallback("Bu cihazda WebGL yok. Kartal animasyonu kapalı; tarama araçları çalışmaya devam eder."));
-          canvas.remove();
+          created.dispose();
           return;
         }
         handle = created;
@@ -36,10 +31,17 @@ export function EagleHero({ scroll }: { scroll: number }) {
         created.setPaused(pausedRef.current);
         created.setScroll(scrollRef.current);
       })
-      .catch(() => {
-        if (!cancelled) {
-          queueMicrotask(() => setFallback("Kartal modeli yüklenemedi. Tarama araçları çalışmaya devam eder."));
-        }
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const webgl = error instanceof EagleLoadError && error.reason === "webgl";
+        queueMicrotask(() =>
+          setFallback(
+            webgl
+              ? "Bu cihazda WebGL yok. Kartal animasyonu kapalı; tarama araçları çalışmaya devam eder."
+              : "Kartal modeli yüklenemedi. Tarama araçları çalışmaya devam eder.",
+          ),
+        );
+        canvas.remove();
       });
 
     return () => {

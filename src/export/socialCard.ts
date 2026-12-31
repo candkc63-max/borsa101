@@ -17,6 +17,7 @@ export function drawScanCard(
   asOf: string | null,
   valueLabel: string,
   valueOf: (row: ScreenRow) => string,
+  fixture = false,
 ) {
   const { width, height } = SIZES[size];
   canvas.width = width;
@@ -37,6 +38,10 @@ export function drawScanCard(
   const date = new Date().toLocaleDateString("tr-TR");
   ctx.fillText(date, 64, 240);
   ctx.fillText(`Veri zamanı: ${asOf ? new Date(asOf).toLocaleString("tr-TR") : "veri yok"}`, 64, 284);
+  if (fixture) {
+    ctx.fillStyle = "#F5B942";
+    ctx.fillText("Geliştirme örneği. Bu sayılar piyasa verisi değildir.", 64, 324);
+  }
 
   const limit = size === "story" ? 12 : size === "post" ? 8 : 6;
   const shown = rows.slice(0, limit);

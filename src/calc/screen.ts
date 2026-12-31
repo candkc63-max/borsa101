@@ -2,6 +2,7 @@ import { dayChange, distanceToHigh, brokePriorHigh, lastNumber, relativeStrength
 import { ratioAllowed, type SectorProfile } from "./sectors";
 import { missingIsNotZero } from "./validate";
 import type { DataState, FundamentalSnapshot, Quote } from "../data/types";
+import { foldSearch } from "../lib/search";
 
 export type ScreenRow = {
   ticker: string;
@@ -91,10 +92,10 @@ function passesMax(actual: number | null, max: number | null): boolean {
 }
 
 export function applyFilters(rows: ScreenRow[], filters: ScreenFilters): ScreenRow[] {
-  const words = filters.search.trim().toLocaleLowerCase("tr");
+  const words = foldSearch(filters.search);
   return rows.filter((row) => {
     if (words) {
-      const haystack = `${row.ticker} ${row.name}`.toLocaleLowerCase("tr");
+      const haystack = foldSearch(`${row.ticker} ${row.name}`);
       if (!haystack.includes(words)) return false;
     }
     if (!passesMin(row.price, filters.priceMin)) return false;

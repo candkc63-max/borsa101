@@ -4,26 +4,35 @@ import { SCANS } from "../calc/screen";
 import { DIRECTORY } from "../data/directory";
 import { readFavorites } from "../lib/favorites";
 import { formatNumber, formatTime } from "../lib/format";
+import { foldSearch } from "../lib/search";
 import { useMarket } from "../state/useMarket";
 
 export function SimplePage({ kind }: { kind: "markets" | "tools" | "academy" | "about" | "search" | "favorites" }) {
-  const { bundle, rows } = useMarket();
+  const { loading, error, bundle, rows } = useMarket();
   const [params] = useSearchParams();
-  const [query, setQuery] = useState(params.get("q") ?? "");
+  const urlQuery = params.get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
+  const [seenQuery, setSeenQuery] = useState(urlQuery);
   const favorites = readFavorites();
 
+  if (urlQuery !== seenQuery) {
+    setSeenQuery(urlQuery);
+    setQuery(urlQuery);
+  }
+
   const results = useMemo(() => {
-    const words = query.trim().toLocaleLowerCase("tr");
+    const words = foldSearch(query);
     if (!words) return DIRECTORY;
-    return DIRECTORY.filter((item) => `${item.ticker} ${item.name}`.toLocaleLowerCase("tr").includes(words));
+    return DIRECTORY.filter((item) => foldSearch(`${item.ticker} ${item.name}`).includes(words));
   }, [query]);
 
   if (kind === "markets") {
     const priced = rows.filter((row) => row.price != null);
+    const status = loading ? "Yükleniyor" : error ?? bundle?.providers.market.note ?? "Veri durumu alınamadı.";
     return (
       <div className="page">
         <h1>Piyasalar</h1>
-        <div className="banner">{bundle?.providers.market.note ?? "Yükleniyor"}</div>
+        <div className="banner">{status}</div>
         <p className="muted">Güncelleme: {formatTime(bundle?.asOf ?? null)}. BIST 100 seviyesi, doğrulanmış endeks serisi olmadan gösterilmez.</p>
         <p>Fiyatı olan sembol: {priced.length} / {rows.length}</p>
         {bundle?.indexBars?.length ? <p>BIST 100 örnek seri uzunluğu: {bundle.indexBars.length}. Bu seri piyasa verisi değildir.</p> : <p>BIST 100 serisi yok.</p>}

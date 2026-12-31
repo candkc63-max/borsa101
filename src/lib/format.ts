@@ -1,3 +1,19 @@
+/** Parse Turkish or plain numeric input. Thousands dots and decimal commas are accepted. */
+export function parseLocaleNumber(value: string): number | null {
+  const trimmed = value.trim().replace(/\s/g, "");
+  if (!trimmed) return null;
+  let normalized = trimmed;
+  if (normalized.includes(",") && normalized.includes(".")) {
+    normalized = normalized.replace(/\./g, "").replace(",", ".");
+  } else if (normalized.includes(",")) {
+    normalized = normalized.replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(normalized)) {
+    normalized = normalized.replace(/\./g, "");
+  }
+  const number = Number(normalized);
+  return Number.isFinite(number) ? number : null;
+}
+
 export function formatNumber(value: number | null, digits = 2): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return value.toLocaleString("tr-TR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
